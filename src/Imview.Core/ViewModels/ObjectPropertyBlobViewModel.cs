@@ -19,24 +19,41 @@ modification, are permitted provided that the following conditions are met:
 */
 
 using System;
-using System.Text.Json;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using Imcodec.ObjectProperty;
+using Imcodec.CoreObject;
 using Imview.Core.Services;
 using ReactiveUI;
+using Newtonsoft.Json;
 
 namespace Imview.Core.ViewModels;
 
 public class ObjectPropertyBlobViewModel : ViewModelBase {
-    
+
+    public ICommand DeserializeBlobCommand { get; }
+    public ICommand BackToSplashCommand { get; }
+
     private readonly MainWindowViewModel _mainViewModel;
+    private readonly List<uint> _commonPropertyFlags = [
+        1, 6, 7, 16, 19, 23, 24, 25, 27, 30, 31, 39,
+        55, 59, 63, 71, 134, 135, 159, 263, 287, 519, 551,
+        575, 65536, 65543, 65567, 65664, 65671, 65695, 65703,
+        65727, 66087, 131079, 131103, 131207, 131335, 131359,
+        262151, 262279, 1048583, 2097159, 2097183, 2097215, 4194439,
+        8388615, 8388639, 8388871, 16777223, 16777247, 16777279,
+        33554439, 33554463, 33554471, 33554491, 33554495, 33554695,
+        33554719, 134217735, 134217759, 136314887, 268435463, 268435487,
+    ];
     private string _hexBlob = string.Empty;
     private string _deserializedResult = string.Empty;
     private bool _isDeserializing;
 
-    public ICommand DeserializeBlobCommand { get; }
-    public ICommand BackToSplashCommand { get; }
+    private static readonly JsonSerializerSettings s_serializerOptions = new() {
+        Formatting = Formatting.Indented,
+        Converters = { new Newtonsoft.Json.Converters.StringEnumConverter() }
+    };
 
     public string HexBlob {
         get => _hexBlob;
@@ -60,54 +77,62 @@ public class ObjectPropertyBlobViewModel : ViewModelBase {
     }
 
     private async Task DeserializeBlob() {
-        try {
-            IsDeserializing = true;
-            DeserializedResult = string.Empty;
-            var cleanedHexBlob = HexBlob
-                .Replace(" ", "")
-                .Replace("\n", "")
-                .Replace("\r", "");
+        IsDeserializing = true;
+        DeserializedResult = string.Empty;
+        var cleanedHexBlob = HexBlob
+            .Replace(" ", "")
+            .Replace("\n", "")
+            .Replace("\r", "");
 
-            var bytes = Convert.FromHexString(cleanedHexBlob);
+        var bytes = Convert.FromHexString(cleanedHexBlob);
 
-            var bindSerializer = new BindSerializer();
-            if (bindSerializer.Deserialize<PropertyClass>(bytes, out var propertyClass)) {
-                // Create wrapper object with metadata.
-                var deserializedObject = new {
-                    _flags = (uint)bindSerializer.SerializerFlags,
-                    _className = propertyClass.GetType().Name,
-                    _hash = propertyClass.GetHash(),
-                    _deserializedOn = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
-                    _imcodecVersion = typeof(ObjectPropertyBlobViewModel).Assembly.GetName()?.Version?.ToString() ?? "Unknown",
-                    _object = propertyClass
-                };
+        // Create configurations for all serializers to try.
+        var serializerConfigs = new List<(string Name, Func<ObjectSerializer> Factory, bool IsVerbose)> {
+                // Standard serializers.
+                ("ObjectCompact",               static () => new ObjectSerializer(false, SerializerFlags.None), false),
+                ("ObjectCompactCompressed",     static () => new ObjectSerializer(false, SerializerFlags.UseFlags | SerializerFlags.Compress), false),
+                ("ObjectVerbose",               static () => new ObjectSerializer(true, SerializerFlags.None), true),
+                ("ObjectVerboseCompressed",     static () => new ObjectSerializer(true, SerializerFlags.UseFlags | SerializerFlags.Compress), true),
+                // Core serializers.
+                ("CoreObject",                  static () => new CoreObjectSerializer(false, SerializerFlags.None), false),
+                ("CoreObjectCompressed",        static () => new CoreObjectSerializer(false, SerializerFlags.UseFlags | SerializerFlags.Compress), false),
+                ("CoreObjectVerbose",           static () => new CoreObjectSerializer(true, SerializerFlags.None), true),
+                ("CoreObjectVerboseCompressed", static () => new CoreObjectSerializer(true, SerializerFlags.UseFlags | SerializerFlags.Compress), true)
+            };
 
-                DeserializedResult = JsonSerializer.Serialize(deserializedObject, new JsonSerializerOptions {
-                    WriteIndented = true,
-                    PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-                });
+        foreach (var (Name, Factory, IsVerbose) in serializerConfigs) {
+            var serializer = Factory();
 
-                MessageService.Info("Blob deserialized successfully!")
-                    .WithDuration(TimeSpan.FromSeconds(3))
-                    .Send();
+            foreach (var flag in _commonPropertyFlags) {
+                try {
+                    if (serializer.Deserialize<PropertyClass>(bytes, flag, out var propertyClass)) {
+                        var info = new {
+                            _rawBlob = cleanedHexBlob,
+                            _deserializedOn = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                            _imcodecVersion = typeof(ObjectPropertyBlobViewModel).Assembly.GetName()?.Version?.ToString() ?? "Unknown",
+                            _flags = flag,
+                            _serializerType = Name,
+                            _verbose = IsVerbose,
+                            _objectType = propertyClass!.GetType().Name,
+                            _object = propertyClass
+                        };
+
+                        DeserializedResult = JsonConvert.SerializeObject(info, s_serializerOptions);
+                        IsDeserializing = false;
+
+                        return;
+                    }
+                }
+                catch {
+                    continue;
+                }
             }
-            else {
-                MessageService.Error("Failed to deserialize the blob.")
-                    .WithDuration(TimeSpan.FromSeconds(3))
-                    .Send();
-            }
         }
-        catch (Exception ex) {
-            MessageService.Error($"Error during deserialization: {ex.Message}")
-                .WithDuration(TimeSpan.FromSeconds(5))
-                .Send();
-        }
-        finally {
-            IsDeserializing = false;
-        }
+
+        IsDeserializing = false;
     }
 
-    private void BackToSplash() 
+    private void BackToSplash()
         => _mainViewModel.ReturnToSplash();
 
 }

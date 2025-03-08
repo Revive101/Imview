@@ -22,7 +22,7 @@
                    Margin="0,0,0,20"/>
 
         <!-- Content -->
-        <Grid Grid.Row="1" RowDefinitions="Auto,*,Auto,*">
+        <Grid Grid.Row="1" RowDefinitions="Auto,*,Auto,Auto,*">
             <TextBlock Grid.Row="0" 
                        Text="Hex Blob Input" 
                        FontSize="16" 
@@ -42,16 +42,10 @@
                     Margin="0,10"
                     IsEnabled="{Binding !IsDeserializing}"/>
 
-            <TextBlock Grid.Row="3" 
-                       Text="Deserialized Result" 
-                       FontSize="16" 
-                       Margin="0,10,0,10"/>
-
             <ScrollViewer Grid.Row="4">
                 <TextBox Text="{Binding DeserializedResult}" 
                          IsReadOnly="True"
                          AcceptsReturn="True"
-                         Height="250"
                          TextWrapping="Wrap"/>
             </ScrollViewer>
         </Grid>
